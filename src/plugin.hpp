@@ -25,3 +25,7 @@ extern Model *modelTwinned2;
 extern Model *modelSet2;
 extern Model *modelAny;
 extern Model *modelQuant;
+extern Model *modelCorrodo;
+extern Model *modelSpline;
+extern Model *modelOscillia;
+extern Model *modelLentus;

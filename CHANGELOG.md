@@ -59,3 +59,6 @@
   * Changed default in Any
     * default mode is now OR, was AND
 
+## v2.4.2 29 December 2022
+  * Added control to Twinned2
+    * Global Probabilitu Input will add to individual step probabilities
