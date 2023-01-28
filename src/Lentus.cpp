@@ -8,9 +8,10 @@ struct Lentus : Module {
 		ENUMS(P_LFOFACTOR,NUM_LFO),
 		ENUMS(P_PHASEOFFSET,NUM_LFO),
 		ENUMS(P_FACTOR_SW,NUM_LFO),
+		ENUMS(P_WAVE_BUTTON,NUM_LFO),
+		P_SCALE,
+		P_OFFSET,
 		P_RESET_BUTTON,
-		P_SWING,
-		P_EOCPHASEOFFSET,
 		PARAMS_LEN
 	};
 	enum InputId {
@@ -22,15 +23,16 @@ struct Lentus : Module {
 	enum OutputId {
 		O_CV,
 		ENUMS(O_LFO,NUM_LFO),
-		ENUMS(O_EOC,NUM_LFO),
 		OUTPUTS_LEN
 	};
 	enum LightId {
+		L_ERRFREQ,
 		LIGHTS_LEN
 	};
 	float _pa[NUM_LFO];
 	float _pi[NUM_LFO];
 	float _lastPhaseAdjust[NUM_LFO];	
+	int _waveForm[NUM_LFO];
 	float _lfofactor[NUM_LFO];
 	float _lastlfofactor[NUM_LFO];
 
@@ -47,8 +49,9 @@ struct Lentus : Module {
 	bool _menuSnapFactor=true;
 	bool _menuSnapPhaseOffset=true;
 
-	dsp::PulseGenerator _eocPulse[NUM_LFO];
+	std::string _waveName[4]={"Sine","Triangle","Saw","Square"};
 
+	dsp::BooleanTrigger _waveButton[NUM_LFO];
 	dsp::BooleanTrigger resetButton;
 	dsp::SchmittTrigger resetTrigger;
 
@@ -59,15 +62,15 @@ struct Lentus : Module {
 		config(PARAMS_LEN, INPUTS_LEN, OUTPUTS_LEN, LIGHTS_LEN);
 		configButton(P_RESET_BUTTON, "Reset");
 		configParam(P_FREQ, 0.001f, 100.f, 4.f, "Frequency");
-		configParam(P_SWING, 0.f, 5.f, 0.f, "Swing% +/-");
-		configParam(P_EOCPHASEOFFSET, 0.f, 360.f, 0.f, "EOC Phase Offset Degrees");
+		configParam(P_SCALE, -10.f, 10.f, 1.f, "Output Scale");
+		configParam(P_OFFSET, -10.f, 10.f, 0.f, "Output Offset");
 		for(int i=0; i<NUM_LFO; i++){
+			configButton(P_WAVE_BUTTON+i, string::f("LFO %d wave", i + 1));
 			configParam(P_LFOFACTOR +i , 0.f, 16.f, 0.f, string::f("LFO %d factor", i + 1));
 			paramQuantities[P_LFOFACTOR+i]->snapEnabled = true;
 			configParam(P_PHASEOFFSET + i, 0.f, 360.f, 1.f, string::f("LFO %d Phase Offset", i + 1));
 			paramQuantities[P_PHASEOFFSET+i]->snapEnabled = true;
 			configOutput(O_LFO + i, string::f("LFO %d output", i + 1));
-			configOutput(O_EOC + i, string::f("LFO %d End of Cycle", i + 1));
 			configSwitch(P_FACTOR_SW+i, 0, 1, 0, string::f("LFO %d mode", i + 1), {"Divider", "Multiplier"});
 
 		}
@@ -80,6 +83,9 @@ struct Lentus : Module {
 		_ready = true;
 
 		//zero the arrays
+		for(int i=0; i<NUM_LFO; i++){
+			_waveForm[i]=0;
+		}
 		reset();
 	}
 
@@ -92,15 +98,48 @@ struct Lentus : Module {
 		}
 	}
 
+	float calculateWave(float phaseAccumulator, float phaseAdjust, int waveForm) {
+		float output = 0.0f;
+		switch(waveForm) {
+			case 0: // Sine
+				output = simd::sin(2.0f * M_PI * (phaseAccumulator + phaseAdjust));
+				break;
+			case 1: // Triangle
+				output = asin(sinf(2.0f * M_PI * (phaseAccumulator + phaseAdjust))) * 2.0f / M_PI;
+				break;
+			case 2: // Sawtooth
+				output = (2.0f * (phaseAccumulator + phaseAdjust) - 1.0f);
+				break;
+			case 3: // Square
+				output = sinf(2.0f * M_PI * (phaseAccumulator + phaseAdjust)) > 0.0f ? 1.0f : -1.0f;
+				break;
+			default:
+				output = sinf(2.0f * M_PI * (phaseAccumulator + phaseAdjust));
+		}
+		return output;
+	}
+
+
+
 	void process(const ProcessArgs& args) override {
 		//do low priority stuff
 		if(_lowPriorityClock.process()){
 			for(int i=0; i<NUM_LFO; i++){
 				paramQuantities[P_LFOFACTOR+i]->snapEnabled = _menuSnapFactor;
 				paramQuantities[P_PHASEOFFSET+i]->snapEnabled = _menuSnapPhaseOffset;
+				paramQuantities[P_WAVE_BUTTON+i]->description=_waveName[_waveForm[i]];
 			}
 		}
 
+
+		for(int i=0; i<NUM_LFO; i++){
+			if (_waveButton[i].process(params[P_WAVE_BUTTON + i].getValue()))
+			{
+				_waveForm[i]=(_waveForm[i]+1)%4;
+				DEBUG("%d %d",i,_waveForm[i]);
+				paramQuantities[P_WAVE_BUTTON+i]->description=_waveName[i];
+			}
+		}
 
 
 		// Reset trigger and button
@@ -110,31 +149,37 @@ struct Lentus : Module {
 		}
 
 		// clock trigger 
-		bool clock = _clockTrigger.process(inputs[I_CLOCK].getVoltage());
-		if (_ready && clock )
-		{
-			_ready = false;
-
-			// calculate tempo, so that we can calculate the gate time
-			if (_lastClockFrame > 0)
+		if(inputs[I_CLOCK].isConnected()){
+			bool clock = _clockTrigger.process(inputs[I_CLOCK].getVoltage());
+			if (_ready && clock )
 			{
-				float clockDelta = args.frame - _lastClockFrame;
-				_freq = 1/(clockDelta / args.sampleRate);
-				//DEBUG("delta = %f, freq=%f", clockDelta,_freq);
+				_ready = false;
+
+				// calculate tempo, so that we can calculate the gate time
+				if (_lastClockFrame > 0)
+				{
+					float clockDelta = args.frame - _lastClockFrame;
+					_freq = 1/(clockDelta / args.sampleRate);
+				}
+				_lastClockFrame = args.frame;
 			}
-			_lastClockFrame = args.frame;
+			_ready = !_clockTrigger.isHigh();
+		} else {
+			_freq=inputs[I_FREQ].getVoltage();
+			if(_freq<0){
+				_freq = 0;
+				lights[L_ERRFREQ].setBrightness(1);
+			} else {
+				lights[L_ERRFREQ].setBrightness(0);
+			}
 		}
-		_ready = !_clockTrigger.isHigh();
-		
+
 		// calculate lfos
 		float delta=args.frame - _lastFrame;
 		_lastFrame=args.frame;
 		//loop though each lfo
+		float summedOutput=0;
 		for(int i=0;i<NUM_LFO;i++){
-
-			// check eoc
-			bool eoc = _eocPulse[i].process(args.sampleTime);
-			outputs[O_EOC+i].setVoltage((eoc) ? 10.f : 0.f);
 
 			float lfofactor=_lfofactor[i];
 			//if first run or knob changed, get the knob value
@@ -160,38 +205,23 @@ struct Lentus : Module {
 				_pi[i]=(thisFreq/args.sampleRate) * delta;
 				_pa[i]+=_pi[i];
 
-				//if (abs(simd::sin(2*M_PI*_pa[i])-1)< 0.0001f) {
-				if (abs(simd::fmod(_pa[i]+(params[P_EOCPHASEOFFSET].getValue()/360.0f),1))< 0.0001f) {
-					DEBUG("%f %f",_pa[i],params[P_EOCPHASEOFFSET].getValue());
-					outputs[O_EOC+i].setVoltage(10.f);
-					_eocPulse[i].trigger(1e-3);
-				}
-
 				//reset phase accumulator if needed
 				if(_pa[i]>1) {
 					_pa[i]=-1+(_pa[i]-1);
 					//DEBUG("%f",_pa[i]);
-
-					//calculate swing
-					_lfofactor[i]=params[P_LFOFACTOR+i].getValue();
-					float newfactor=_lfofactor[i];
-					float r=random::normal();
-					float swing=params[P_SWING].getValue();
-					if (r >= 0) {
-						newfactor += (swing * r);
-					} else {
-						newfactor -= (swing * -r);
-					}
-					//DEBUG("%f %f",_lfofactor[i], newfactor);
-
-
 				}
-				float v=simd::sin(2*M_PI*(_pa[i]+phaseOffset));
+				//float v=simd::sin(2*M_PI*(_pa[i]+phaseOffset));
+				float v=calculateWave(_pa[i],phaseOffset,_waveForm[i]);
+				//float v=calculateWave(_pa[i],phaseOffset,0);
+
 				//DEBUG("%f %f %f %f", i, v, _pa[i], _pa[i]);
+				v=(v*params[P_SCALE].getValue())+params[P_OFFSET].getValue();
 				outputs[O_LFO+i].setVoltage(v);
-			} else {
+				summedOutput+=v;
+			} else {	
 				outputs[O_LFO+i].setVoltage(0.f);
 			}
+			outputs[O_CV].setVoltage(summedOutput);
 		}
 	}
 };
@@ -211,17 +241,21 @@ struct LentusWidget : ModuleWidget {
 		float y=yOffset;
 		float x=xOffset;
 
+
+		addParam(createParamCentered<CoffeeKnob8mm>(mm2px(Vec(x, y)), module, Lentus::P_FREQ));
+		x+=sx;
+		addInput(createInputCentered<CoffeeInputPortIndicator>(mm2px(Vec(x, y)), module, Lentus::I_FREQ));
+		addChild(createLightCentered<SmallLight<RedLight> >(mm2px(Vec(x + 3.5, y + 3.5)), module, Lentus::L_ERRFREQ ));
+		x+=sx;
 		addInput(createInputCentered<CoffeeInputPort>(mm2px(Vec(x, y)), module, Lentus::I_CLOCK));
 		x+=sx;
 		addInput(createInputCentered<CoffeeInputPortButton>(mm2px(Vec(x, y)), module, Lentus::I_RESET));
 		addParam(createParamCentered<CoffeeTinyButton>(mm2px(Vec(x + 3.5, y - 3.5)), module, Lentus::P_RESET_BUTTON));
-		x-=sx;
+		x=xOffset;
 		y+=sy;
-		addInput(createInputCentered<CoffeeInputPort>(mm2px(Vec(x, y)), module, Lentus::I_FREQ));
+		addParam(createParamCentered<CoffeeKnob6mm>(mm2px(Vec(x, y)), module, Lentus::P_SCALE));
 		x+=sx;
-		addParam(createParamCentered<CoffeeKnob8mm>(mm2px(Vec(x, y)), module, Lentus::P_SWING));
-		x+=sx;
-		addParam(createParamCentered<CoffeeKnob8mm>(mm2px(Vec(x, y)), module, Lentus::P_EOCPHASEOFFSET)); 
+		addParam(createParamCentered<CoffeeKnob6mm>(mm2px(Vec(x, y)), module, Lentus::P_OFFSET));
 		x+=sx;
 		addOutput(createOutputCentered<CoffeeOutputPort>(mm2px(Vec(x, y)), module, Lentus::O_CV));
 
@@ -229,14 +263,13 @@ struct LentusWidget : ModuleWidget {
 		for(int i=0; i<NUM_LFO;i++){
 			x=xOffset;
 			addParam(createParamCentered<CoffeeSwitch2PosVert>(mm2px(Vec(x, y)), module, Lentus::P_FACTOR_SW+i));
+			addParam(createParamCentered<Coffee3mmButtonPale>(mm2px(Vec(x+4.25, y-2.25)), module, Lentus::P_WAVE_BUTTON+i));			
 			x+=sx;
 			addParam(createParamCentered<CoffeeKnob8mm>(mm2px(Vec(x, y)), module, Lentus::P_LFOFACTOR +i));
 			x+=sx;			
 			addParam(createParamCentered<CoffeeKnob6mm>(mm2px(Vec(x, y)), module, Lentus::P_PHASEOFFSET+i));
 			x+=sx;	
 			addOutput(createOutputCentered<CoffeeOutputPort>(mm2px(Vec(x, y)), module, Lentus::O_LFO + i));
-			x+=sy;
-			addOutput(createOutputCentered<CoffeeOutputPort>(mm2px(Vec(x, y)), module, Lentus::O_EOC + i));
 			y+=sy;		}
 	}
 

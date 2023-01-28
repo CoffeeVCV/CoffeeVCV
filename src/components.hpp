@@ -200,6 +200,18 @@ struct CoffeeTinyButton : app::SvgSwitch
 		addFrame(Svg::load(asset::plugin(pluginInstance, "res/components/CoffeeTinyButton2.svg")));
 	}
 };
+
+struct CoffeeTinyButtonPale : app::SvgSwitch
+{
+	CoffeeTinyButtonPale()
+	{
+		momentary = true;
+		addFrame(Svg::load(asset::plugin(pluginInstance, "res/components/CoffeeTinyButtonPale.svg")));
+		addFrame(Svg::load(asset::plugin(pluginInstance, "res/components/CoffeeTinyButton2.svg")));
+	}
+};
+
+
 struct Coffee3mmButton : app::SvgSwitch
 {
 	Coffee3mmButton()
@@ -209,6 +221,18 @@ struct Coffee3mmButton : app::SvgSwitch
 		addFrame(Svg::load(asset::plugin(pluginInstance, "res/components/Coffee3mmButton2.svg")));
 	}
 };
+
+
+struct Coffee3mmButtonPale : app::SvgSwitch
+{
+	Coffee3mmButtonPale()
+	{
+		momentary = true;
+		addFrame(Svg::load(asset::plugin(pluginInstance, "res/components/Coffee3mmButtonPale1.svg")));
+		addFrame(Svg::load(asset::plugin(pluginInstance, "res/components/Coffee3mmButtonPale2.svg")));
+	}
+};
+
 struct Coffee4mmButton : app::SvgSwitch
 {
 	Coffee4mmButton()
