@@ -29,3 +29,4 @@ extern Model *modelCorrodo;
 extern Model *modelSpline;
 extern Model *modelOscillia;
 extern Model *modelLentus;
+extern Model *modelOndulo;
