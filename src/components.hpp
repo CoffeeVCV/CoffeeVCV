@@ -3,6 +3,20 @@
 
 using namespace rack;
 
+struct CoffeeSwitch4Pos : app::SvgSwitch
+{
+	CoffeeSwitch4Pos()
+	{
+		shadow->opacity = 0.0;
+		momentary = false;
+		addFrame(Svg::load(asset::plugin(pluginInstance, "res/components/CoffeeSwitch4Pos1.svg")));
+		addFrame(Svg::load(asset::plugin(pluginInstance, "res/components/CoffeeSwitch4Pos2.svg")));
+		addFrame(Svg::load(asset::plugin(pluginInstance, "res/components/CoffeeSwitch4Pos3.svg")));
+		addFrame(Svg::load(asset::plugin(pluginInstance, "res/components/CoffeeSwitch4Pos4.svg")));
+	}
+};
+
+
 struct CoffeeSwitch2PosHori : app::SvgSwitch
 {
 	CoffeeSwitch2PosHori()
