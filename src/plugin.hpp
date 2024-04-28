@@ -30,3 +30,5 @@ extern Model *modelSpline;
 extern Model *modelOscillia;
 extern Model *modelLentus;
 extern Model *modelOndulo;
+extern Model *modelDecado;
+extern Model *modelLapsus;

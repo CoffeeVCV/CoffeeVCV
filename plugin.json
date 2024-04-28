@@ -206,8 +206,27 @@
     {
       "slug": "Ondulo",
       "name": "Ondulo",
-      "description": "",
-      "tags": []
+      "description": "A slim, flexible VCO, with phase offset.",
+      "tags": [
+        "VCO",
+        "Ocilator"
+      ]
+    },
+    {
+      "slug": "Decado",
+      "name": "Decado",
+      "description": "Decaying trigger",
+      "tags": [
+        "Utility"
+      ]
+    },
+    {
+      "slug": "Lapsus",
+      "name": "Lapsus",
+      "description": "Stumble home.",
+      "tags": [
+        "VCA"
+      ]
     }
   ]
 }

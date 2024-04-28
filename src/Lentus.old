@@ -1,0 +1,97 @@
+#include "plugin.hpp"
+#include "components.hpp"
+#define NUM_LFO 8
+
+struct Lentus : Module {
+	enum ParamId {
+		P_FREQ,
+		ENUMS(P_LFO,NUM_LFO),
+		ENUMS(P_PHASEOFFSET,NUM_LFO),
+		PARAMS_LEN
+	};
+	enum InputId {
+		I_FREQ,
+		I_CLK,
+		INPUTS_LEN
+	};
+	enum OutputId {
+		ENUMS(O_CV,NUM_LFO),
+		OUTPUTS_LEN
+	};
+	enum LightId {
+		LIGHTS_LEN
+	};
+	float _c4freq = 261.63f;
+	float _pa=0;
+	float _pi=-1;
+	float _lastFrame=0;
+	float _lastFreq=-1;
+	dsp::ClockDivider _lowPriorityClock;
+
+	Lentus() {
+		config(PARAMS_LEN, INPUTS_LEN, OUTPUTS_LEN, LIGHTS_LEN);
+		configParam(P_FREQ, 0.001f, 100.f, 4.f, "Frequency");
+		for(int i=0; i<NUM_LFO; i++){
+			configParam(P_LFO +i, 0.001f, 100.f, 4.f, "Frequency");
+			configInput(P_PHASEOFFSET + i, "Phase Offset");
+			configOutput(O_CV + i, "");
+		}
+		configInput(I_CLK,"External Clock");
+		configInput(I_FREQ,"External Frequency");
+		_lowPriorityClock.setDivision(16);
+	}
+
+
+
+
+	void process(const ProcessArgs& args) override {
+		float freq=params[P_FREQ].getValue();
+
+		if(_lowPriorityClock.process()){
+			//low priority
+		}
+
+		//Ocillitator
+		float diff=args.frame-_lastFrame;
+		_lastFrame=args.frame;
+		_pi=(freq/args.sampleRate) * diff;
+		_pa+=_pi;
+		if(_pa>1) {
+			_pa=-1+(_pa-1);
+		}
+		float v=simd::sin(2*M_PI*_pa);
+	}
+};
+
+
+struct LentusWidget : ModuleWidget {
+	LentusWidget(Lentus* module) {
+		setModule(module);
+
+		setPanel(createPanel(asset::plugin(pluginInstance, "res/Lentus.svg")));
+
+		float sy=10;
+		float sx=10;
+		float xOffset=5;
+		float yOffset=15;
+		float y=yOffset;
+		float x=xOffset;
+
+		addInput(createInputCentered<CoffeeInputPort>(mm2px(Vec(x, y)), module, Lentus::I_CLK));
+		x+=sx;
+		addInput(createInputCentered<CoffeeInputPort>(mm2px(Vec(x, y)), module, Lentus::I_FREQ));
+		
+		for(int i=0; i<NUM_LFO;i++){
+			x=xOffset;
+			addParam(createParamCentered<CoffeeKnob8mm>(mm2px(Vec(x, y)), module, Lentus::P_LFO +i));
+			x+=sx;			
+			addParam(createParamCentered<CoffeeKnob8mm>(mm2px(Vec(x, y)), module, Lentus::P_PHASEOFFSET+i));
+			x+=sx;	
+			addOutput(createOutputCentered<CoffeeOutputPort>(mm2px(Vec(x, y)), module, Lentus::O_CV + i));
+			y+=sy;
+		}
+	}
+};
+
+
+Model* modelLentus = createModel<Lentus, LentusWidget>("Lentus");

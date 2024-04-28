@@ -62,3 +62,8 @@
 ## v2.4.2 29 December 2022
   * Added control to Twinned2
     * Global Probabilitu Input will add to individual step probabilities
+
+## v2.5.0 February 2023
+  * Addded Moduel Ondula
+    * A slim, flexible VCO, with phase offset.
+    *  

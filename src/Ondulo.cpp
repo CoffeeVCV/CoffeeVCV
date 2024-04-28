@@ -29,6 +29,7 @@ struct Ondulo : Module
 	enum LightId
 	{
 		L_ERRFREQ,
+		L_KNOBINACTIVE,
 		LIGHTS_LEN
 	};
 
@@ -37,7 +38,7 @@ struct Ondulo : Module
 	float _lastFrame = -1;
 	int _waveForm = 0;
 	float _freq = 0;
-	float _lastFreq=-1;
+	float _lastFreq = -1;
 	int _freqScales[4] = {1, 10, 100, 1000};
 	std::string _waveName[4] = {"Sine", "Triangle", "Saw", "Square"};
 	dsp::BooleanTrigger _waveButton;
@@ -45,7 +46,7 @@ struct Ondulo : Module
 
 	float _inputVoltageranges[3] = {1, 5, 10};
 	float _inputVoltageRange = 0;
-	
+
 	float _inputFreqRanges[4] = {10, 100, 1000, 10000};
 	float _inputFreqRange = 100;
 
@@ -57,7 +58,6 @@ struct Ondulo : Module
 		configParam(P_VSCALE, -10.f, 10.f, 1.f, "Scale");
 		configParam(P_VOFFSET, -5.f, 5.f, 0.f, "Offset");
 		configButton(P_WAVEFORM_BUTTON, "Wave");
-		configSwitch(P_FREQSCALE_SW, 0.f, 3.f, 0.f, "Frequency Scale");
 		configSwitch(P_INPUTRANGE_SW, 0.f, 2.f, 1.f, "Input Range");
 		configSwitch(P_INPUTINPUTFREQRANGE_SW, 0.f, 2.f, 1.f, "Input Frequency Range");
 
@@ -77,7 +77,7 @@ struct Ondulo : Module
 		switch (waveForm)
 		{
 		case 0: // Sine
-			output = simd::sin(2.0f * M_PI * (phaseAccumulator + phaseAdjust));
+			output = sin(2.0f * M_PI * (phaseAccumulator + phaseAdjust));
 			break;
 		case 1: // Triangle
 			output = asin(sinf(2.0f * M_PI * (phaseAccumulator + phaseAdjust))) * 2.0f / M_PI;
@@ -92,31 +92,31 @@ struct Ondulo : Module
 			output = sinf(2.0f * M_PI * (phaseAccumulator + phaseAdjust));
 			break;
 		}
+		//DEBUG("%f, %f, %f", output, phaseAccumulator, phaseAdjust);
 		return output;
 	}
 
 	void process(const ProcessArgs &args) override
 	{
-		int knobFreqScale=params[P_FREQSCALE_SW].getValue();
+		int knobFreqScale = params[P_FREQSCALE_SW].getValue();
 		// process low priority
 		if (_lowPriority.process())
-		{			
-			int i=params[P_INPUTRANGE_SW].getValue();
+		{
+			int i = params[P_INPUTRANGE_SW].getValue();
 			_inputVoltageRange = _inputVoltageranges[i];
-			paramQuantities[P_INPUTRANGE_SW]->description=string::f("Input Voltage Range %.f v",_inputVoltageRange);
+			paramQuantities[P_INPUTRANGE_SW]->description = string::f("Input Voltage Range %.f v", _inputVoltageRange);
 
-			int j=params[P_INPUTINPUTFREQRANGE_SW].getValue();
-			_inputFreqRange = _inputFreqRanges[j];	
-			paramQuantities[P_INPUTINPUTFREQRANGE_SW]->description=string::f("0 - %.f hz",_inputFreqRange);
+			int j = params[P_INPUTINPUTFREQRANGE_SW].getValue();
+			_inputFreqRange = _inputFreqRanges[j];
+			paramQuantities[P_INPUTINPUTFREQRANGE_SW]->description = string::f("0 - %.f hz", _inputFreqRange);
 
-			paramQuantities[P_FREQSCALE_SW]->description=string::f("x %d", _freqScales[knobFreqScale]);
+			paramQuantities[P_FREQSCALE_SW]->description = string::f("x %d", _freqScales[knobFreqScale]);
 
-			if(_lastFreq!=_freq){
-				paramQuantities[P_FREQ]->description=string::f("Frequency %f hz", _freq);
-				_lastFreq=_freq;
-				DEBUG("freq %f",_freq);
+			if (_lastFreq != _freq)
+			{
+				paramQuantities[P_FREQ]->description = string::f("Frequency %f hz", _freq);
+				_lastFreq = _freq;
 			}
-
 
 			lights[L_ERRFREQ].setBrightness(0);
 		}
@@ -128,18 +128,24 @@ struct Ondulo : Module
 		}
 
 
-		_freq = params[P_FREQ].getValue() * float(_freqScales[knobFreqScale]);
-
 		if (inputs[I_FREQ].isConnected())
 		{
 			float _inputVoltage = inputs[I_FREQ].getVoltage();
+
+			//detech out of range values, clamp them
 			if (_inputVoltage >= _inputVoltageRange || _inputVoltage < 0)
 			{
 				_inputVoltage = clamp(_inputVoltage, 0.f, _inputFreqRange);
 				lights[L_ERRFREQ].setBrightness(1);
 			}
+
 			_freq = _inputFreqRange * (_inputVoltage / _inputVoltageRange);
-			//DEBUG("%f  %f  %f", _freq, _inputVoltage, _inputFreqRange);
+			//DEBUG("freq %f  iv %f  ivr %f", _freq, _inputVoltage, _inputFreqRange);
+
+			lights[L_KNOBINACTIVE].setBrightness(1);
+		} else {
+			_freq = params[P_FREQ].getValue() * float(_freqScales[knobFreqScale]);
+			lights[L_KNOBINACTIVE].setBrightness(0);
 		}
 
 		if (_freq > 0)
@@ -151,19 +157,19 @@ struct Ondulo : Module
 			// calculate phase increment and accumulator
 			_pi = (_freq / args.sampleRate) * delta;
 			_pa += _pi;
-
+			//DEBUG("pi=%f, pa=%f", _pi, _pa);
 			// reset phase accumulator if needed
 			if (_pa > 1)
 			{
 				_pa = -1 + (_pa - 1);
 			}
 			float v = calculateWave(_pa, phaseOffset, _waveForm);
-			// DEBUG("%f %f %f %f", i, v, _pa[i], _pa[i]);
 			// float s=params[P_SMOOTH].getValue();
 			// v=floor(v/s)*s;
 			v = (v * params[P_VSCALE].getValue()) + params[P_VOFFSET].getValue();
+			//DEBUG("%f, %f, %f",v,params[P_VSCALE].getValue(),params[P_VOFFSET].getValue());
 			outputs[O_VOUT].setVoltage(v);
-			outputs[O_VINV].setVoltage(0-v);
+			outputs[O_VINV].setVoltage(0 - v);
 		}
 	}
 };
@@ -188,6 +194,8 @@ struct OnduloWidget : ModuleWidget
 		addParam(createParamCentered<CoffeeSwitch4Pos>(mm2px(Vec(x, y)), module, Ondulo::P_FREQSCALE_SW));
 		y += sy;
 		addParam(createParamCentered<CoffeeKnob8mm>(mm2px(Vec(x, y)), module, Ondulo::P_FREQ));
+		addChild(createLightCentered<TinyLight<RedLight> >(mm2px(Vec(x + 3.5, y + 3.5)), module, Ondulo::L_KNOBINACTIVE));
+
 
 		y += sy;
 		addParam(createParamCentered<CoffeeSwitch3PosHori>(mm2px(Vec(x, y)), module, Ondulo::P_INPUTRANGE_SW));

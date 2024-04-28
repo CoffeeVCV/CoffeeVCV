@@ -2,6 +2,13 @@
 #include "components.hpp"
 #define NUM_LFO 8
 
+// TODO
+// [ ] Change Wave Select to be a bogger button
+// [ ] Add 3 way switch for None, Sum1, Sum2
+// [ ] Add Sum 2 
+
+
+
 struct Lentus : Module
 {
 	enum ParamId
@@ -12,6 +19,7 @@ struct Lentus : Module
 		ENUMS(P_PHASEOFFSET, NUM_LFO),
 		ENUMS(P_FACTOR_SW, NUM_LFO),
 		ENUMS(P_WAVE_BUTTON, NUM_LFO),
+		ENUMS(P_SUM_SW, NUM_LFO),
 		P_SCALE,
 		P_OFFSET,
 		P_RESET_BUTTON,
@@ -26,7 +34,8 @@ struct Lentus : Module
 	};
 	enum OutputId
 	{
-		O_CV,
+		O_VSUM1,
+		O_VSUM2,
 		ENUMS(O_LFO, NUM_LFO),
 		OUTPUTS_LEN
 	};
@@ -34,7 +43,6 @@ struct Lentus : Module
 	{
 		L_ERRFREQ,
 		ENUMS(L_ACTIVE, NUM_LFO),
-		ENUMS(L_WAVE, NUM_LFO * 4),
 		LIGHTS_LEN
 	};
 	float _pa[NUM_LFO];
@@ -53,8 +61,8 @@ struct Lentus : Module
 	float _rate = 0;
 	float _freqScales[3] = {0.01f, 0.1f, 1.f};
 
-	int _menu_stepInputScale = 0;
-	float _menu_stepInputScales[3] = {1.f, 5.f, 10.f};
+	int _menu_InputScale = 0;
+	float _menu_InputScales[3] = {1.f, 5.f, 10.f};
 	bool _menuSnapFactor = true;
 	bool _menuSnapPhaseOffset = true;
 
@@ -84,11 +92,13 @@ struct Lentus : Module
 			paramQuantities[P_PHASEOFFSET + i]->snapEnabled = true;
 			configOutput(O_LFO + i, string::f("LFO %d output", i + 1));
 			configSwitch(P_FACTOR_SW + i, 0, 1, 0, string::f("LFO %d mode", i + 1), {"Divider", "Multiplier"});
+			configSwitch(P_SUM_SW + i, 0, 2, 0, string::f("LFO %d Sum", i + 1), {"None", "Sum Output 1","Sum Output 2"});
 		}
 		configInput(I_CLOCK, "External Clock");
 		configInput(I_RESET, "External Reset");
 		configInput(I_FREQ, "External Frequency");
-		configOutput(O_CV, "");
+		configOutput(O_VSUM1, "Sum Out 1");
+		configOutput(O_VSUM2, "Sum Out 2");
 
 		_lowPriorityClock.setDivision(128);
 		_ready = true;
@@ -118,22 +128,70 @@ struct Lentus : Module
 		switch (waveForm)
 		{
 		case 0: // Sine
-			output = simd::sin(2.0f * M_PI * (phaseAccumulator + phaseAdjust));
+			output = sinf(2.0f * M_PI * (phaseAccumulator + phaseAdjust));
 			break;
 		case 1: // Triangle
 			output = asin(sinf(2.0f * M_PI * (phaseAccumulator + phaseAdjust))) * 2.0f / M_PI;
 			break;
 		case 2: // Sawtooth
-			output = (2.0f * (phaseAccumulator + phaseAdjust) - 1.0f);
+			output = ((2.0f * ((phaseAccumulator + phaseAdjust) - floor(phaseAccumulator + phaseAdjust))) - 1.0f);
 			break;
 		case 3: // Square
 			output = sinf(2.0f * M_PI * (phaseAccumulator + phaseAdjust)) > 0.0f ? 1.0f : -1.0f;
 			break;
 		default:
 			output = sinf(2.0f * M_PI * (phaseAccumulator + phaseAdjust));
+			break;
 		}
 		return output;
 	}
+
+	json_t *dataToJson() override
+	{
+		// save menu items to jason
+		json_t *rootJ = json_object();
+
+		json_t *j_menuSnapPhaseOffset = json_boolean(_menuSnapPhaseOffset);
+		json_object_set_new(rootJ, "SnapPhaseOffset", j_menuSnapPhaseOffset);
+
+		json_t *j_menuSnapFactor = json_boolean(_menuSnapFactor);
+		json_object_set_new(rootJ, "SnapFactor", j_menuSnapFactor);
+
+		json_t *j_menu_InputScale = json_integer(_menu_InputScale);
+		json_object_set_new(rootJ, "InputScale", j_menu_InputScale);
+
+		return rootJ;
+	}
+
+	void dataFromJson(json_t *rootJ) override
+	{
+		json_t *j_SnapPhaseOffset = json_object_get(rootJ, "SnapPhaseOffset");
+		if (j_SnapPhaseOffset)
+		{
+			_menuSnapPhaseOffset = json_boolean_value(j_SnapPhaseOffset);
+		} else {
+			_menuSnapPhaseOffset = false;
+		}
+
+		json_t *j_SnapFactor = json_object_get(rootJ, "SnapFactor");
+		if (j_SnapFactor)
+		{
+			_menuSnapFactor = json_boolean_value(j_SnapFactor);
+		}
+		else
+		{
+			_menuSnapFactor = false;
+		}
+
+		json_t *j_InputScale = json_object_get(rootJ, "InputScale");
+		if (j_InputScale)
+		{
+			_menu_InputScale = json_integer_value(j_InputScale);
+		}
+
+	}
+
+
 
 	void process(const ProcessArgs &args) override
 	{
@@ -157,14 +215,6 @@ struct Lentus : Module
 					lights[L_ACTIVE + i].setBrightness(1);
 				}
 
-				//set wavefrom light
-				for (int j = 0; j < 4; j++)
-				{
-					int k = (i * 4) +j;
-					DEBUG("k=%d, wf=%d",k,_waveForm[i]);
-					float v = (_waveForm[i] == j ) ? 1 : 0;
-					lights[L_WAVE + k].setBrightness(v);
-				}
 			}
 		}
 
@@ -173,8 +223,7 @@ struct Lentus : Module
 			if (_waveButton[i].process(params[P_WAVE_BUTTON + i].getValue()))
 			{
 				_waveForm[i] = (_waveForm[i] + 1) % 4;
-				DEBUG("%d %d", i, _waveForm[i]);
-				paramQuantities[P_WAVE_BUTTON + i]->description = _waveName[i];
+				paramQuantities[P_WAVE_BUTTON + i]->description = _waveName[_waveForm[i]];
 			}
 		}
 
@@ -184,10 +233,6 @@ struct Lentus : Module
 			reset();
 		}
 
-		// get the frequency from the dial - default source
-		int scale = params[P_FACTOR_SW].getValue();
-		_freq = params[P_FREQ].getValue() * _freqScales[scale];
-
 		// or use the clock if it's connected
 		// clock trigger
 		if (inputs[I_CLOCK].isConnected())
@@ -195,6 +240,7 @@ struct Lentus : Module
 			bool clock = _clockTrigger.process(inputs[I_CLOCK].getVoltage());
 			if (_ready && clock)
 			{
+				DEBUG("Connected to clock and ready");
 				_ready = false;
 
 				// calculate tempo, so that we can calculate the gate time
@@ -202,16 +248,19 @@ struct Lentus : Module
 				{
 					float clockDelta = args.frame - _lastClockFrame;
 					_freq = 1 / (clockDelta / args.sampleRate);
+					DEBUG ("Tempo derived %f, %f",_freq,clockDelta);
 				}
 				_lastClockFrame = args.frame;
 			}
 			_ready = !_clockTrigger.isHigh();
 		}
 
-		// or use the freq input, if connected.
+		//or use the freq input, if connected.
 		if (inputs[P_FREQ].isConnected())
 		{
-			_freq = inputs[I_FREQ].getVoltage();
+			int scale = params[P_FACTOR_SW].getValue();
+			_freq = params[P_FREQ].getValue() * _freqScales[scale];
+
 			if (_freq < 0)
 			{
 				_freq = 0;
@@ -225,11 +274,13 @@ struct Lentus : Module
 
 		if (_freq > 0)
 		{
+			//DEBUG("_freq=%f, pa=%f, pi=%f", _freq, _pa, _pi);
 			// calculate lfos
 			float delta = args.frame - _lastFrame;
 			_lastFrame = args.frame;
 			// loop though each lfo
-			float summedOutput = 0;
+			float sumVOut1 = 0;
+			float sumVOut2 = 0;
 			for (int i = 0; i < NUM_LFO; i++)
 			{
 				// if first run or knob changed, get the knob value
@@ -257,6 +308,7 @@ struct Lentus : Module
 					// calculate phase increment and accumulator
 					_pi[i] = (thisFreq / args.sampleRate) * delta;
 					_pa[i] += _pi[i];
+					//DEBUG("_freq=%f, pa=%f, pi=%f", _freq, _pa, _pi);
 
 					// reset phase accumulator if needed
 					if (_pa[i] > 1)
@@ -267,13 +319,22 @@ struct Lentus : Module
 					// DEBUG("%f %f %f %f", i, v, _pa[i], _pa[i]);
 					v = (v * params[P_SCALE].getValue()) + params[P_OFFSET].getValue();
 					outputs[O_LFO + i].setVoltage(v);
-					summedOutput += v;
+
+					if(params[P_SUM_SW +i].getValue()==1) {
+						sumVOut1 += v;
+					}
+					if(params[P_SUM_SW +i].getValue()==2) {
+						sumVOut2 += v;
+						//DEBUG("sumVOut2: %f %f %f %f", i, v, _pa[i], _pa[i]);
+					}	
+					//DEBUG("SW sum %f",params[P_SUM_SW].getValue());			
 				}
 				else
 				{
 					outputs[O_LFO + i].setVoltage(0.f);
 				}
-				outputs[O_CV].setVoltage(summedOutput);
+				outputs[O_VSUM1].setVoltage(sumVOut1);
+				outputs[O_VSUM2].setVoltage(sumVOut2);
 			}
 		}
 	}
@@ -312,21 +373,22 @@ struct LentusWidget : ModuleWidget
 		x += sx;
 		addParam(createParamCentered<CoffeeKnob6mm>(mm2px(Vec(x, y)), module, Lentus::P_OFFSET));
 		x += sx;
-		addOutput(createOutputCentered<CoffeeOutputPort>(mm2px(Vec(x, y)), module, Lentus::O_CV));
+		addOutput(createOutputCentered<CoffeeOutputPort>(mm2px(Vec(x, y)), module, Lentus::O_VSUM1));
+		x += sx;
+		addOutput(createOutputCentered<CoffeeOutputPort>(mm2px(Vec(x, y)), module, Lentus::O_VSUM2));
 
 		y += sy + sy;
 		for (int i = 0; i < NUM_LFO; i++)
 		{
 			x = xOffset;
+			addParam(createParamCentered<CoffeeInputButton5mm>(mm2px(Vec(x, y)), module, Lentus::P_WAVE_BUTTON + i));
+
+			x+=sx-2.5;
+			addParam(createParamCentered<CoffeeSwitch3PosVert>(mm2px(Vec(x, y)), module, Lentus::P_SUM_SW + i));
+			x+=sx-5.5;
 			addParam(createParamCentered<CoffeeSwitch2PosVert>(mm2px(Vec(x, y)), module, Lentus::P_FACTOR_SW + i));
-			addParam(createParamCentered<Coffee3mmButtonPale>(mm2px(Vec(x + 4.25, y - 2.25)), module, Lentus::P_WAVE_BUTTON + i));
 
-			addChild(createLightCentered<TinyLight<WhiteLight> >(mm2px(Vec(x + 3.5, y + 0.5)), module, Lentus::L_WAVE + (i * 4)+1));
-			addChild(createLightCentered<TinyLight<WhiteLight> >(mm2px(Vec(x + 5, y + 1)), module, Lentus::L_WAVE + (i * 4)+2));
-			addChild(createLightCentered<TinyLight<WhiteLight> >(mm2px(Vec(x + 3.5, y + 1.5)), module, Lentus::L_WAVE + (i * 4)+3));
-			addChild(createLightCentered<TinyLight<WhiteLight> >(mm2px(Vec(x + 5, y + 2)), module, Lentus::L_WAVE + (i * 4)+4));
-
-			x += sx;
+			x += 8;
 			addParam(createParamCentered<CoffeeKnob8mm>(mm2px(Vec(x, y)), module, Lentus::P_LFOFACTOR + i));
 			addChild(createLightCentered<TinyLight<WhiteLight> >(mm2px(Vec(x + 3.5, y + 3.5)), module, Lentus::L_ACTIVE + i));
 
@@ -353,9 +415,9 @@ struct LentusWidget : ModuleWidget
 		menu->addChild(createSubmenuItem("Output Scale", "", [=](Menu *menu)
 										 {
 			Menu* ScaleMenu = new Menu();
-			ScaleMenu->addChild(createMenuItem("-1.0v to 1.0", CHECKMARK(module->_menu_stepInputScale == 0), [module]() { module->_menu_stepInputScale = 0; }));
-			ScaleMenu->addChild(createMenuItem("-5.0v to 5.0", CHECKMARK(module->_menu_stepInputScale == 1), [module]() { module->_menu_stepInputScale = 1; }));
-			ScaleMenu->addChild(createMenuItem("-10.0v to 10.0", CHECKMARK(module->_menu_stepInputScale == 2), [module]() { module->_menu_stepInputScale = 2; }));
+			ScaleMenu->addChild(createMenuItem("-1.0v to 1.0", CHECKMARK(module->_menu_InputScale == 0), [module]() { module->_menu_InputScale = 0; }));
+			ScaleMenu->addChild(createMenuItem("-5.0v to 5.0", CHECKMARK(module->_menu_InputScale == 1), [module]() { module->_menu_InputScale = 1; }));
+			ScaleMenu->addChild(createMenuItem("-10.0v to 10.0", CHECKMARK(module->_menu_InputScale == 2), [module]() { module->_menu_InputScale = 2; }));
 			menu->addChild(ScaleMenu); }));
 	};
 };
