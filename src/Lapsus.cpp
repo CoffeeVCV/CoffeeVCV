@@ -10,11 +10,13 @@ struct Lapsus : Module
 		P_TRIG_BUTTON,
 		P_RESET_BUTTON,
 		P_STEPSELECT,
-		P_MODE_SWITCH,
+		P_LOCK_FIRST_STEP_SWITCH,
+		P_LOCK_LAST_STEP_SWITCH,
 		P_CV1,
 		P_CV2,
 		P_CV3,
 		P_CV4,
+		P_CV5,
 		PARAMS_LEN
 	};
 	enum InputId
@@ -26,11 +28,13 @@ struct Lapsus : Module
 		I_CV2,
 		I_CV3,
 		I_CV4,
+		I_CV5,
 		INPUTS_LEN
 	};
 	enum OutputId
 	{
-		OVAR_CV,
+		OVAR1_CV,
+		OVAR2_CV,
 		OSTD_CV,
 		O_EOC,
 		OUTPUTS_LEN
@@ -42,11 +46,10 @@ struct Lapsus : Module
 		LIGHTS_LEN
 	};
 
-	enum Mode
+	enum LOCKED_STATE
 	{
-		BALANCED,
-		ADDITIVE,
-		SUBTRACTIVE
+		UNLOCKED,
+		LOCKED
 	};
 
 	dsp::BooleanTrigger _resetButton;
@@ -68,23 +71,27 @@ struct Lapsus : Module
 		config(PARAMS_LEN, INPUTS_LEN, OUTPUTS_LEN, LIGHTS_LEN);
 		configButton(P_RESET_BUTTON, "Reset");
 		configButton(P_TRIG_BUTTON, "Trigger");
-		configSwitch(P_MODE_SWITCH, 0.f, 2.f, 0.f, "Variance Mode");
-		configParam(P_CV1, -10.f, 10.f, 0.f, "Start V");
-		configParam(P_CV2, -10.f, 10.f, 10.f, "Target V");
-		configParam(P_CV3, 0.f, 5.f, 0.5f, "Upper variance%");
-		configParam(P_CV4, 0.f, 5.f, 0.5f, "Lower variance%");
+		configSwitch(P_LOCK_FIRST_STEP_SWITCH, 0.f, 1.f, 1.f, "Lock first step");
+		configSwitch(P_LOCK_LAST_STEP_SWITCH, 0.f, 1.f, 1.f, "Lock last step");
+		configParam(P_CV1, -10.f, 10.f, 0.f, "Start v");
+		configParam(P_CV2, -10.f, 10.f, 10.f, "End v");
+		configParam(P_CV3, 0.f, 5.f, 0.5f, "Variance scale");
+		configParam(P_CV4, -1.f, 1.f, 0.f, "Variance bias");
+		configParam(P_CV5, 0.f, 1.f, 0.f, "Variance sharpness");
 		configParam(P_STEPSELECT, 1.f, NUM_STEPS, NUM_STEPS, "Steps");
 		paramQuantities[P_STEPSELECT]->snapEnabled = true;
 
 		configInput(I_RESET, "Reset");
 		configInput(I_TRIG, "Trig");
 		configInput(I_STEP, "Steps");
-		configInput(I_CV1, "Start V");
-		configInput(I_CV2, "Target V");
-		configInput(I_CV3, "Upper variance%");
-		configInput(I_CV4, "Lower variance%");
+		configInput(I_CV1, "Start v");
+		configInput(I_CV2, "End v");
+		configInput(I_CV3, "Variance scale");
+		configInput(I_CV4, "Variance bias");
+		configInput(I_CV4, "Variance sharpness");
 
-		configOutput(OVAR_CV, "With variance");
+		configOutput(OVAR1_CV, "With variance 1");
+		configOutput(OVAR2_CV, "With variance 2");
 		configOutput(OSTD_CV, "No Variance");
 		configOutput(O_EOC, "End of Cycle Trigger");
 		_lowPriorityClock.setDivision(128);
@@ -100,18 +107,33 @@ struct Lapsus : Module
 		_steps = params[P_STEPSELECT].getValue();
 	}
 
+	float calculate_variance(float v_step, float sharp, float r_scale, float bias){
+		float r1=random::normal();
+		float r2=random::uniform() * 2 - 1;
+		float r = r1 * sharp + r2 * (1 - sharp);
+		float variance=v_step * r * r_scale;
+		float baisedvariance = variance + (v_step * bias); 
+		return baisedvariance;
+	}
+
 	void process(const ProcessArgs &args) override
 	{
 		if (_lowPriorityClock.process())
 		{
-			_mode = params[P_MODE_SWITCH].getValue();
-			if(_mode == BALANCED){
-				paramQuantities[P_MODE_SWITCH]->description = string::f("Mode : Balanced");
-			} else if (_mode == ADDITIVE){
-				paramQuantities[P_MODE_SWITCH]->description = string::f("Mode : Additive");
-			} else if (_mode == SUBTRACTIVE){
-				paramQuantities[P_MODE_SWITCH]->description = string::f("Mode : Subtractive");
-			}
+			_mode = params[P_LOCK_FIRST_STEP_SWITCH].getValue();
+			if(_mode == LOCKED){
+				paramQuantities[P_LOCK_FIRST_STEP_SWITCH]->description = string::f("Locked");
+			} else if (_mode == UNLOCKED){
+				paramQuantities[P_LOCK_FIRST_STEP_SWITCH]->description = string::f("Variable");
+			} 
+			_mode = params[P_LOCK_LAST_STEP_SWITCH].getValue();
+			if(_mode == LOCKED){
+				paramQuantities[P_LOCK_LAST_STEP_SWITCH]->description = string::f("Locked");
+			} else if (_mode == UNLOCKED){
+				paramQuantities[P_LOCK_LAST_STEP_SWITCH]->description = string::f("Variable");
+			} 
+
+
 
 			if (params[P_STEPSELECT].getValue() != _steps)
 			{
@@ -162,45 +184,36 @@ struct Lapsus : Module
 			// Define the bounds and compute input voltages
 			float v1 = inputs[I_CV1].isConnected() ? inputs[I_CV1].getVoltage() : params[P_CV1].getValue();
 			float v2 = inputs[I_CV2].isConnected() ? inputs[I_CV2].getVoltage() : params[P_CV2].getValue();
-			float upperVariance = inputs[I_CV3].isConnected() ? inputs[I_CV3].getVoltage() : params[P_CV3].getValue();
-			float lowerVariance = inputs[I_CV4].isConnected() ? inputs[I_CV4].getVoltage() : params[P_CV4].getValue();
+			float r_scale = inputs[I_CV3].isConnected() ? inputs[I_CV3].getVoltage() : params[P_CV3].getValue();
+			float bias = inputs[I_CV4].isConnected() ? inputs[I_CV4].getVoltage() : params[P_CV4].getValue();
+			float sharp = inputs[I_CV5].isConnected() ? inputs[I_CV5].getVoltage() : params[P_CV5].getValue();
 
 			// Compute the voltage delta and per-step increment
 			float v_delta = v2 - v1;
 			float v_step = v_delta / _steps;
 			float variance = 0;
-			float result = v1 + (v_step * _step);  // Default result without variance
+			float result1 = v1 + (v_step * _step);  // Default result without variance
+			float result2=result1;
 
-			// Apply variance only on steps between the first and last
-			if (_step >= 1 && _step < _steps - 1)
-			{
-				// Calculate random variance within the range specified by upper and lower variance
-				float varianceRange = fabs(upperVariance - lowerVariance);
-				float minVariance = fmin(upperVariance, lowerVariance);
-				variance = minVariance + (random::uniform() * varianceRange);
+			bool first_step_locked= params[P_LOCK_FIRST_STEP_SWITCH].getValue();
+			bool last_step_locked= params[P_LOCK_LAST_STEP_SWITCH].getValue();
 
-				// Apply variance based on the current mode
-				switch (_mode)
-				{
-					case ADDITIVE:
-						result += variance;
-						break;
-					case SUBTRACTIVE:
-						result -= variance;
-						break;
-					default:
-						// Balancing variance: apply randomly as addition or subtraction
-						variance = (random::uniform() * 2 - 1) * variance;  // Randomly decide direction
-						result += variance;
-						break;
-				}
+			bool applyVariance = true; // Initialize flag to control variance application
+
+			if ((first_step_locked && _step == 0) || (last_step_locked && _step == _steps - 1)) {
+				applyVariance = false; // Lock variance if current step is first or last and respective switch is enabled
 			}
 
-			// Debug output to help trace values during development or testing
-			DEBUG("Step: %d, Start V: %f, Target V: %f, Variance: %f", _step, v1, v2, variance);
+			if( applyVariance)
+			{
+					result1+=calculate_variance(v_step,sharp,r_scale,bias);
+					result2+=calculate_variance(v_step,sharp,r_scale,bias);
+					//DEBUG("Step: %d, nr: %f, Variance: %f, change %f", _step, r, variance,baisedvariance);
+			}
 
 			// Set the output voltages
-			outputs[OVAR_CV].setVoltage(result);
+			outputs[OVAR1_CV].setVoltage(result1);
+			outputs[OVAR2_CV].setVoltage(result2);
 			outputs[OSTD_CV].setVoltage(v1 + (v_step * _step));  // Output without variance
 
 			if (_step == _steps - 1)
@@ -254,21 +267,22 @@ struct LapsusWidget : ModuleWidget
 		addOutput(createOutputCentered<CoffeeOutputPort>(mm2px(Vec(x, y)), module, Lapsus::O_EOC));
 
 		x = xOffset;
-		y += sy+sy;
-		addParam(createParamCentered<CoffeeSwitch3PosHori>(mm2px(Vec(x, y)), module, Lapsus::P_MODE_SWITCH));
-
-		x = xOffset;
 		y += sy;
 		addParam(createParamCentered<CoffeeKnob6mm>(mm2px(Vec(x, y)), module, Lapsus::P_CV1));
-		x += sx;
-		addInput(createInputCentered<CoffeeInputPort>(mm2px(Vec(x, y)), module, Lapsus::I_CV1));
+		x+=sx;
+		addParam(createParamCentered<CoffeeKnob6mm>(mm2px(Vec(x, y)), module, Lapsus::P_CV2));
 
 		x = xOffset;
 		y += sy;
-		addParam(createParamCentered<CoffeeKnob6mm>(mm2px(Vec(x, y)), module, Lapsus::P_CV2));
+		addInput(createInputCentered<CoffeeInputPort>(mm2px(Vec(x, y)), module, Lapsus::I_CV1));
 		x += sx;
 		addInput(createInputCentered<CoffeeInputPort>(mm2px(Vec(x, y)), module, Lapsus::I_CV2));
 
+		x = xOffset;
+		y += sy;
+		addParam(createParamCentered<CoffeeSwitch2PosHori>(mm2px(Vec(x, y)), module, Lapsus::P_LOCK_FIRST_STEP_SWITCH));
+		x +=sx;
+		addParam(createParamCentered<CoffeeSwitch2PosHori>(mm2px(Vec(x, y)), module, Lapsus::P_LOCK_LAST_STEP_SWITCH));
 
 
 		x = xOffset;
@@ -283,12 +297,22 @@ struct LapsusWidget : ModuleWidget
 		x += sx;
 		addInput(createInputCentered<CoffeeInputPort>(mm2px(Vec(x, y)), module, Lapsus::I_CV4));
 
+		x = xOffset;
+		y += sy;
+		addParam(createParamCentered<CoffeeKnob6mm>(mm2px(Vec(x, y)), module, Lapsus::P_CV5));
+		x += sx;
+		addInput(createInputCentered<CoffeeInputPort>(mm2px(Vec(x, y)), module, Lapsus::I_CV5));
+
+		x = xOffset+sx;
+		y += sy;
+		addOutput(createOutputCentered<CoffeeOutputPort>(mm2px(Vec(x, y)), module, Lapsus::OSTD_CV));
+
 
 		x = xOffset;
-		y += sy+sy;
-		addOutput(createOutputCentered<CoffeeOutputPort>(mm2px(Vec(x, y)), module, Lapsus::OSTD_CV));
+		y += sy;
+		addOutput(createOutputCentered<CoffeeOutputPort>(mm2px(Vec(x, y)), module, Lapsus::OVAR1_CV));
 		x += sx;
-		addOutput(createOutputCentered<CoffeeOutputPort>(mm2px(Vec(x, y)), module, Lapsus::OVAR_CV));
+		addOutput(createOutputCentered<CoffeeOutputPort>(mm2px(Vec(x, y)), module, Lapsus::OVAR2_CV));
 
 
 	}
