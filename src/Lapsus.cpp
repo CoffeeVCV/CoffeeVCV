@@ -12,11 +12,11 @@ struct Lapsus : Module
 		P_STEPSELECT,
 		P_LOCK_FIRST_STEP_SWITCH,
 		P_LOCK_LAST_STEP_SWITCH,
-		P_CV1,
-		P_CV2,
-		P_CV3,
-		P_CV4,
-		P_CV5,
+		P_CV_START,
+		P_CV_END,
+		P_CV_VAR_SCALE,
+		P_CV_VAR_BIAS,
+		P_CV_VAR_SHARP,
 		PARAMS_LEN
 	};
 	enum InputId
@@ -24,11 +24,11 @@ struct Lapsus : Module
 		I_TRIG,
 		I_RESET,
 		I_STEP,
-		I_CV1,
-		I_CV2,
-		I_CV3,
-		I_CV4,
-		I_CV5,
+		I_CV_START,
+		I_CV_END,
+		I_CV_VAR_SCALE,
+		I_CV_VAR_BIAS,
+		I_CV_VAR_SHARP,
 		INPUTS_LEN
 	};
 	enum OutputId
@@ -73,28 +73,28 @@ struct Lapsus : Module
 		configButton(P_TRIG_BUTTON, "Trigger");
 		configSwitch(P_LOCK_FIRST_STEP_SWITCH, 0.f, 1.f, 1.f, "Lock first step");
 		configSwitch(P_LOCK_LAST_STEP_SWITCH, 0.f, 1.f, 1.f, "Lock last step");
-		configParam(P_CV1, -10.f, 10.f, 0.f, "Start v");
-		configParam(P_CV2, -10.f, 10.f, 10.f, "End v");
-		configParam(P_CV3, 0.f, 5.f, 0.5f, "Variance scale");
-		configParam(P_CV4, -1.f, 1.f, 0.f, "Variance bias");
-		configParam(P_CV5, 0.f, 1.f, 0.f, "Variance sharpness");
+		configParam(P_CV_START, -10.f, 10.f, 0.f, "Start v");
+		configParam(P_CV_END, -10.f, 10.f, 10.f, "End v");
+		configParam(P_CV_VAR_SCALE, 0.f, 5.f, 0.5f, "Variance scale");
+		configParam(P_CV_VAR_BIAS, -1.f, 1.f, 0.f, "Variance bias");
+		configParam(P_CV_VAR_SHARP, 0.f, 1.f, 0.f, "Variance sharpness");
 		configParam(P_STEPSELECT, 1.f, NUM_STEPS, NUM_STEPS, "Steps");
 		paramQuantities[P_STEPSELECT]->snapEnabled = true;
 
 		configInput(I_RESET, "Reset");
 		configInput(I_TRIG, "Trig");
 		configInput(I_STEP, "Steps");
-		configInput(I_CV1, "Start v");
-		configInput(I_CV2, "End v");
-		configInput(I_CV3, "Variance scale");
-		configInput(I_CV4, "Variance bias");
-		configInput(I_CV4, "Variance sharpness");
+		configInput(I_CV_START, "Start v");
+		configInput(I_CV_END, "End v");
+		configInput(I_CV_VAR_SCALE, "Variance scale");
+		configInput(I_CV_VAR_BIAS, "Variance bias");
+		configInput(I_CV_VAR_SHARP, "Variance sharpness");
 
 		configOutput(OVAR1_CV, "With variance 1");
 		configOutput(OVAR2_CV, "With variance 2");
 		configOutput(OSTD_CV, "No Variance");
 		configOutput(O_EOC, "End of Cycle Trigger");
-		_lowPriorityClock.setDivision(128);
+		_lowPriorityClock.setDivision(64);
 		reset();
 	}
 
@@ -103,8 +103,8 @@ struct Lapsus : Module
 		_step = 0;
 		_oldstep = -1;
 		_clock_ready = false;
-		_vout = params[P_CV1].getValue();
-		_steps = params[P_STEPSELECT].getValue();
+		_vout = params[P_CV_START].getValue();
+		//DEBUG("Resetting");
 	}
 
 	float calculate_variance(float v_step, float sharp, float r_scale, float bias){
@@ -120,6 +120,24 @@ struct Lapsus : Module
 	{
 		if (_lowPriorityClock.process())
 		{
+			int old_steps=_steps;
+			if (inputs[I_STEP].isConnected()){
+				_steps=int(inputs[I_STEP].getVoltage() / (10.0/NUM_STEPS));
+				paramQuantities[P_STEPSELECT]->description = string::f("External used : %d",_steps);
+			} else {
+				_steps = params[P_STEPSELECT].getValue();
+				paramQuantities[P_STEPSELECT]->description = string::f("");
+
+			}
+
+			if(_steps != old_steps) {
+				//DEBUG("steps changed from %d to %d\n", old_steps, _steps);
+				reset();
+			}
+			
+
+
+
 			_mode = params[P_LOCK_FIRST_STEP_SWITCH].getValue();
 			if(_mode == LOCKED){
 				paramQuantities[P_LOCK_FIRST_STEP_SWITCH]->description = string::f("Locked");
@@ -134,11 +152,6 @@ struct Lapsus : Module
 			} 
 
 
-
-			if (params[P_STEPSELECT].getValue() != _steps)
-			{
-				reset();
-			}
 			for (int i = 0; i < NUM_STEPS; i++)
 			{
 				if (i == _step)
@@ -155,17 +168,20 @@ struct Lapsus : Module
 		}
 
 		// Reset trigger and button
-		if (_resetButton.process(params[P_RESET_BUTTON].getValue()) | _resetTrigger.process(inputs[I_RESET].getVoltage(), 0.1f, 2.f))
+		if (_resetButton.process(params[P_RESET_BUTTON].getValue()) || _resetTrigger.process(inputs[I_RESET].getVoltage(), 0.1f, 2.f))
 		{
 			reset();
 		}
+
+
+
 
 		// Clock button
 		bool clock = _clockTrigger.process(inputs[I_TRIG].getVoltage());
 		bool clockbutton = _clockButton.process(params[P_TRIG_BUTTON].getValue());
 		if (_clock_ready && (clock || clockbutton))
 		{
-			DEBUG("Connected clock triggerd : %d", _step);
+			//DEBUG("Connected clock triggerd : %d", _step);
 			_clock_ready = false;
 
 			// increment, rollover
@@ -180,18 +196,17 @@ struct Lapsus : Module
 		if (_oldstep != _step)
 		{
 			_oldstep = _step;
-			lights[L_ACTIVE + _step].setBrightness(255);
+			lights[L_ACTIVE + _step].setBrightness(1);
 			// Define the bounds and compute input voltages
-			float v1 = inputs[I_CV1].isConnected() ? inputs[I_CV1].getVoltage() : params[P_CV1].getValue();
-			float v2 = inputs[I_CV2].isConnected() ? inputs[I_CV2].getVoltage() : params[P_CV2].getValue();
-			float r_scale = inputs[I_CV3].isConnected() ? inputs[I_CV3].getVoltage() : params[P_CV3].getValue();
-			float bias = inputs[I_CV4].isConnected() ? inputs[I_CV4].getVoltage() : params[P_CV4].getValue();
-			float sharp = inputs[I_CV5].isConnected() ? inputs[I_CV5].getVoltage() : params[P_CV5].getValue();
+			float v1 = inputs[I_CV_START].isConnected() ? inputs[I_CV_START].getVoltage() : params[P_CV_START].getValue();
+			float v2 = inputs[I_CV_END].isConnected() ? inputs[I_CV_END].getVoltage() : params[P_CV_END].getValue();
+			float r_scale = inputs[I_CV_VAR_SCALE].isConnected() ? inputs[I_CV_VAR_SCALE].getVoltage() : params[P_CV_VAR_SCALE].getValue();
+			float bias = inputs[I_CV_VAR_BIAS].isConnected() ? inputs[I_CV_VAR_BIAS].getVoltage() : params[P_CV_VAR_BIAS].getValue();
+			float sharp = inputs[P_CV_VAR_SHARP].isConnected() ? inputs[P_CV_VAR_SHARP].getVoltage() : params[P_CV_VAR_SHARP].getValue();
 
 			// Compute the voltage delta and per-step increment
 			float v_delta = v2 - v1;
 			float v_step = v_delta / _steps;
-			float variance = 0;
 			float result1 = v1 + (v_step * _step);  // Default result without variance
 			float result2=result1;
 
@@ -262,21 +277,23 @@ struct LapsusWidget : ModuleWidget
 			addChild(createLightCentered<TinyLight<WhiteLight> >(mm2px(Vec(lx, ly)), module, Lapsus::L_ACTIVE + i));
 			addChild(createLightCentered<TinyLight<YellowLight> >(mm2px(Vec(lx, ly)), module, Lapsus::L_LIMIT + i));
 		}
-		x = xOffset+sx;
+		x = xOffset;
 		y += sy;
+		addInput(createInputCentered<CoffeeInputPort>(mm2px(Vec(x, y)), module, Lapsus::I_STEP));
+		x+=sx;
 		addOutput(createOutputCentered<CoffeeOutputPort>(mm2px(Vec(x, y)), module, Lapsus::O_EOC));
 
 		x = xOffset;
 		y += sy;
-		addParam(createParamCentered<CoffeeKnob6mm>(mm2px(Vec(x, y)), module, Lapsus::P_CV1));
+		addParam(createParamCentered<CoffeeKnob6mm>(mm2px(Vec(x, y)), module, Lapsus::P_CV_START));
 		x+=sx;
-		addParam(createParamCentered<CoffeeKnob6mm>(mm2px(Vec(x, y)), module, Lapsus::P_CV2));
+		addParam(createParamCentered<CoffeeKnob6mm>(mm2px(Vec(x, y)), module, Lapsus::P_CV_END));
 
 		x = xOffset;
 		y += sy;
-		addInput(createInputCentered<CoffeeInputPort>(mm2px(Vec(x, y)), module, Lapsus::I_CV1));
+		addInput(createInputCentered<CoffeeInputPort>(mm2px(Vec(x, y)), module, Lapsus::I_CV_START));
 		x += sx;
-		addInput(createInputCentered<CoffeeInputPort>(mm2px(Vec(x, y)), module, Lapsus::I_CV2));
+		addInput(createInputCentered<CoffeeInputPort>(mm2px(Vec(x, y)), module, Lapsus::I_CV_END));
 
 		x = xOffset;
 		y += sy;
@@ -287,21 +304,21 @@ struct LapsusWidget : ModuleWidget
 
 		x = xOffset;
 		y += sy;
-		addParam(createParamCentered<CoffeeKnob6mm>(mm2px(Vec(x, y)), module, Lapsus::P_CV3));
+		addParam(createParamCentered<CoffeeKnob6mm>(mm2px(Vec(x, y)), module, Lapsus::P_CV_VAR_SCALE));
 		x += sx;
-		addInput(createInputCentered<CoffeeInputPort>(mm2px(Vec(x, y)), module, Lapsus::I_CV3));
+		addInput(createInputCentered<CoffeeInputPort>(mm2px(Vec(x, y)), module, Lapsus::I_CV_VAR_SCALE));
 
 		x = xOffset;
 		y += sy;
-		addParam(createParamCentered<CoffeeKnob6mm>(mm2px(Vec(x, y)), module, Lapsus::P_CV4));
+		addParam(createParamCentered<CoffeeKnob6mm>(mm2px(Vec(x, y)), module, Lapsus::P_CV_VAR_BIAS));
 		x += sx;
-		addInput(createInputCentered<CoffeeInputPort>(mm2px(Vec(x, y)), module, Lapsus::I_CV4));
+		addInput(createInputCentered<CoffeeInputPort>(mm2px(Vec(x, y)), module, Lapsus::I_CV_VAR_BIAS));
 
 		x = xOffset;
 		y += sy;
-		addParam(createParamCentered<CoffeeKnob6mm>(mm2px(Vec(x, y)), module, Lapsus::P_CV5));
+		addParam(createParamCentered<CoffeeKnob6mm>(mm2px(Vec(x, y)), module, Lapsus::P_CV_VAR_SHARP));
 		x += sx;
-		addInput(createInputCentered<CoffeeInputPort>(mm2px(Vec(x, y)), module, Lapsus::I_CV5));
+		addInput(createInputCentered<CoffeeInputPort>(mm2px(Vec(x, y)), module, Lapsus::I_CV_VAR_SHARP));
 
 		x = xOffset+sx;
 		y += sy;
